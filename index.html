@@ -334,7 +334,7 @@ function howHTML(t) {
 }
 
 function ex(name, sets, reps, w, mode, o = {}) {
-  return { id: uid(), name, sets, reps, w, mode, sides: o.sides || 1, ss: o.ss || '', note: o.note || '',
+  return { id: uid(), name, sets, reps, w, mode, bar: o.bar || 0, sides: o.sides || 1, ss: o.ss || '', note: o.note || '',
     how: howFor(name), wu: { on: true, auto: true, reps: o.wuReps ?? (mode === 'time' ? 30 : mode === 'bw' ? 6 : 10), w: 0 } };
 }
 function withStart(days) { days.forEach(d => d.exercises.forEach(e => { e.start = e.w; })); return days; }
@@ -352,7 +352,7 @@ function defaultDays() {
   return [
     { id: 'd1', name: 'Day 1', title: 'Full Body A', sub: 'Leg press & bench', exercises: [
       ex('Leg press, lying', 4, '10–12', 70, 'kg'),
-      ex('Barbell bench press', 4, '8–10', 30, 'kg'),
+      ex('Barbell bench press', 4, '8–10', 50, 'kg', { bar: 20 }),
       ex('Seated cable row', 3, '10–12', 50, 'kg'),
       ex('Hamstring curl machine', 3, '10–12', 40, 'kg'),
       ex('Lateral raises', 3, '12–15', 5, 'hand', { ss: 'S1' }),
@@ -362,7 +362,7 @@ function defaultDays() {
       ex('Cable crunch', 3, '15', 10, 'hole'),
     ]},
     { id: 'd2', name: 'Day 2', title: 'Full Body B', sub: 'Deadlift & shoulder press', exercises: [
-      ex('Deadlift', 3, '6–8', 35, 'kg'),
+      ex('Deadlift', 3, '6–8', 55, 'kg', { bar: 20 }),
       ex('Seated DB shoulder press', 4, '8–10', 7.5, 'hand'),
       ex('Lat pulldown, wide grip', 3, '10–12', 60, 'kg'),
       ex('Bulgarian split squat', 3, '8–10', 7.5, 'hand', { sides: 2, note: 'Reps per leg' }),
@@ -372,8 +372,8 @@ function defaultDays() {
       ex('Plank', 3, '60', 0, 'time', { note: 'Add a plate when easy' }),
     ]},
     { id: 'd3', name: 'Day 3', title: 'Full Body C', sub: 'Romanian deadlift & incline', exercises: [
-      ex('Romanian deadlift', 3, '10–12', 30, 'kg'),
-      ex('Incline barbell press', 3, '8–10', 45, 'kg'),
+      ex('Romanian deadlift', 3, '10–12', 50, 'kg', { bar: 20 }),
+      ex('Incline barbell press', 3, '8–10', 65, 'kg', { bar: 20 }),
       ex('Lat pulldown, underhand', 3, '10–12', 55, 'kg'),
       ex('Quad extension machine', 3, '12–15', 60, 'kg'),
       ex('Overhead triceps extension', 3, '10–12', 4, 'hole', { ss: 'S1' }),
@@ -390,6 +390,24 @@ function migrate(o) {
   o.days = Array.isArray(o.days) && o.days.length ? o.days : defaultDays();
   o.history = Array.isArray(o.history) ? o.history : [];
   o.active = o.active || null;
+  if (!o.fix4) { /* barbell weights now include the 20 kg bar */
+    const BAR = /^(barbell bench press|deadlift|romanian deadlift|incline barbell press)$/i, add = v => Math.round(((+v || 0) + 20) * 100) / 100, isB = n => BAR.test(String(n).trim());
+    o.days.forEach(d => d.exercises.forEach(e => {
+      if (!isB(e.name) || e.mode !== 'kg' || e.bar) return;
+      e.bar = 20; e.w = add(e.w); if (e.start !== undefined) e.start = add(e.start);
+      if (e.wu && !e.wu.auto) e.wu.w = add(e.wu.w);
+      if (e.sugg) e.sugg.w = add(e.sugg.w);
+      if (e.chg) { e.chg.from = add(e.chg.from); e.chg.to = add(e.chg.to); }
+    }));
+    if (o.active) o.active.exercises.forEach(x => { if (isB(x.name) && x.mode === 'kg' && !x.bar) { x.bar = 20; x.planW = add(x.planW); x.sets.forEach(t => t.w = add(t.w)); if (x.sugg) x.sugg.w = add(x.sugg.w); } });
+    o.history.forEach(h => {
+      let touched = false;
+      h.exercises.forEach(x => { if (isB(x.name) && x.mode === 'kg' && !x.bar) { x.bar = 20; x.sets.forEach(t => t.w = add(t.w)); touched = true; } });
+      (h.next || []).forEach(c => { if (isB(c.name) && c.mode === 'kg' && !c.bar) { c.bar = 20; c.from = add(c.from); c.to = add(c.to); } });
+      if (touched) h.totalKg = Math.round(h.exercises.reduce((a, x) => a + x.sets.reduce((b, t) => b + (+t.reps || 0) * (+t.w || 0) * (x.mode === 'hand' ? 2 : x.mode === 'hole' ? (h.kph || 5) : (x.mode === 'kg' || x.mode === 'bw') ? 1 : 0) * (x.sides || 1), 0), 0));
+    });
+    o.fix4 = true;
+  }
   if (!o.fix3) { o.settings.autoProg = 'off'; o.fix2 = o.fix3 = true; } /* never raise automatically; Too easy = suggestion */
   if (!o.fix2) { o.settings.autoProg = 'easy'; o.fix2 = true; } /* weight goes up only on "Too easy" */
   if (!o.fix1) { /* fix: RDL is on a normal barbell; leg raises are 20 reps */
@@ -439,7 +457,7 @@ function wLabel(mode, w) {
 function warmW(e) {
   if (!e.wu.auto) return e.wu.w;
   const x = e.w * S.settings.wuPct / 100;
-  if (e.mode === 'kg') return roundTo(x, e.w >= 40 ? 5 : 2.5);
+  if (e.mode === 'kg') return Math.max(e.bar || 0, roundTo(x, e.w >= 40 ? 5 : 2.5));
   if (e.mode === 'hand' || e.mode === 'hole') return e.w > 0 ? Math.max(1, Math.round(x)) : 0;
   return 0;
 }
@@ -450,7 +468,7 @@ function wuLabel(e) {
 function repsDefault(r) { const m = String(r).match(/\d+/); return m ? +m[0] : 10; }
 function repsUnit(mode) { return mode === 'time' ? 's' : ''; }
 const sideLbl = e => /leg|squat|lunge/i.test(e.name) ? '/leg' : '/side';
-function targetText(e) { const wl = wLabel(e.mode, e.w); return `${e.sets} × ${esc(e.reps)}${repsUnit(e.mode)}${e.sides === 2 ? sideLbl(e) : ''}${wl ? ' · ' + wl : ''}`; }
+function targetText(e) { const wl = wLabel(e.mode, e.w) + (e.bar ? ' (incl. bar)' : ''); return `${e.sets} × ${esc(e.reps)}${repsUnit(e.mode)}${e.sides === 2 ? sideLbl(e) : ''}${wl ? ' · ' + wl : ''}`; }
 
 /* weight-change step for "too easy / too hard" suggestions (kg, or holes for cables) */
 const DEF_STEP = { hand: 2.5, kg: 10, hole: 1, bw: 5, time: 5 };
@@ -879,7 +897,7 @@ function viewSettings() {
     <button class="btn sec" data-act="exportData">Export backup</button><button class="btn sec" data-act="importData">Import backup</button>
     <button class="btn sec" data-act="resetPlan">Reset program to Jernej's plan</button>
     <button class="btn sec danger" data-act="eraseAll">Erase all data</button></section>
-    <div class="muted" style="text-align:center;margin:8px 0">Trening v16 · ${S.history.length} workouts saved<br>Exercise photos: free-exercise-db (public domain)</div>`;
+    <div class="muted" style="text-align:center;margin:8px 0">Trening v17 · ${S.history.length} workouts saved<br>Exercise photos: free-exercise-db (public domain)</div>`;
   return [hdr('Settings'), m];
 }
 
@@ -911,6 +929,7 @@ function editModal(ctx) {
     <label class="fl">Type<select id="f_mode">${Object.entries(MODES).map(([v, l]) => `<option value="${v}" ${e.mode === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
     <div class="grid3"><label class="fl">Sets<input id="f_sets" inputmode="numeric" value="${e.sets}"></label><label class="fl">Reps<input id="f_reps" value="${esc(e.reps)}"></label><label class="fl">Weight<input id="f_w" inputmode="decimal" value="${wInput(e.mode, e.w)}"></label></div>
     <div class="muted" id="f_hint" style="margin:-4px 0 6px">${HINTS[e.mode]}${e.mode === 'kg' || e.mode === 'hand' || e.mode === 'bw' ? ' (' + U() + ')' : ''}</div>
+    <label class="ck"><input type="checkbox" id="f_bar" ${e.bar ? 'checked' : ''}><span>Barbell — weight includes the 20 kg bar<small>Warm-up never goes below the empty bar</small></span></label>
     <label class="ck"><input type="checkbox" id="f_sides" ${e.sides === 2 ? 'checked' : ''}><span>Reps are per leg / per side<small>Counts double in the weight total</small></span></label>
     <div class="grid2"><label class="fl">Superset tag<input id="f_ss" value="${esc(e.ss)}" placeholder="e.g. S1"></label><label class="fl">Note<input id="f_note" value="${esc(e.note)}"></label></div>
     <label class="fl">Rest after each set (seconds)<input id="f_rest" inputmode="numeric" value="${e.rest > 0 ? e.rest : ''}" placeholder="Default: ${S.settings.restDefault} s"></label>
@@ -940,7 +959,7 @@ function activeEx(e) {
   const sets = [];
   if (e.wu.on) sets.push({ t: 'w', reps: e.wu.reps, w: warmW(e), done: false });
   for (let i = 0; i < e.sets; i++) sets.push({ t: 's', reps: repsDefault(e.reps), w: e.w, done: false });
-  return { srcId: e.id, name: e.name, mode: e.mode, sides: e.sides, ss: e.ss, note: e.note, target: e.reps, nSets: e.sets, planW: e.w, how: e.how || '', demo: e.demo || '', rest: e.rest || 0, step: e.step || 0, wuAuto: e.wu.on && e.wu.auto, sugg: e.sugg || null, feel: null, sets };
+  return { srcId: e.id, name: e.name, mode: e.mode, sides: e.sides, ss: e.ss, note: e.note, target: e.reps, nSets: e.sets, planW: e.w, how: e.how || '', demo: e.demo || '', bar: e.bar || 0, rest: e.rest || 0, step: e.step || 0, wuAuto: e.wu.on && e.wu.auto, sugg: e.sugg || null, feel: null, sets };
 }
 
 function finishModal() {
@@ -983,7 +1002,7 @@ const ACT = {
     if (!name) { alert('Give the exercise a name.'); return; }
     const c = ui.editCtx, e = c.exId ? findEx(c.dayId, c.exId) : { id: uid() };
     Object.assign(e, { name, mode, sets: Math.max(1, parseInt(g('f_sets').value) || 1), reps: g('f_reps').value.trim() || '10',
-      w: wParse(mode, g('f_w').value), sides: g('f_sides').checked ? 2 : 1, ss: g('f_ss').value.trim(), note: g('f_note').value.trim() });
+      w: wParse(mode, g('f_w').value), sides: g('f_sides').checked ? 2 : 1, bar: g('f_bar').checked ? 20 : 0, ss: g('f_ss').value.trim(), note: g('f_note').value.trim() });
     e.how = g('f_how').value.trim();
     e.demo = g('f_demo').value;
     if (e.start === undefined) e.start = e.w;
@@ -1026,7 +1045,7 @@ const ACT = {
     b.parentElement.querySelectorAll('button').forEach(o => o.classList.toggle('on', o.dataset.v === x.feel));
     const el = document.getElementById('pst-' + b.dataset.ei); if (el) { x._i = +b.dataset.ei; el.innerHTML = statusHTML(x); } },
   useSugg: b => { const x = S.active.exercises[+b.dataset.ei], w = x.sugg.w;
-    x.sets.forEach(t => { if (t.t === 's') t.w = w; else if (x.wuAuto) t.w = warmW({ mode: x.mode, w, wu: { auto: true } }); });
+    x.sets.forEach(t => { if (t.t === 's') t.w = w; else if (x.wuAuto) t.w = warmW({ mode: x.mode, w, bar: x.bar, wu: { auto: true } }); });
     x.suggUsed = true; save(); render(); },
   applySugg: b => { const e = findEx(b.dataset.day, b.dataset.ex); if (!e || !e.sugg) return; e.w = e.sugg.w; delete e.sugg; save(); render(); },
   tick: b => { const r = b.closest('.set'), x = S.active.exercises[+r.dataset.ei], j = +r.dataset.si, s = x.sets[j];
